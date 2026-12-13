@@ -39,7 +39,9 @@ that compares equal; conformance runners are responsible for tolerant
 numeric comparison.
 """
 from __future__ import annotations
-import json, os, sys
+
+import json
+import os
 from typing import Any
 
 CASES: list[dict] = []
@@ -101,9 +103,7 @@ def _is_schema_driven(input_: str) -> bool:
         s = s[end + 2 :].lstrip(" \t\r\n")
     if s.startswith("{"):
         return True
-    if s.startswith("[") and len(s) > 1 and s.lstrip("[ \t\r\n").startswith("{"):
-        return True
-    return False
+    return s.startswith("[") and len(s) > 1 and s.lstrip("[ \t\r\n").startswith("{")
 
 # ---------------------------------------------------------------------------
 # 1. Bare values (top-level scalars)
@@ -283,6 +283,22 @@ def gen_single_object():
         cat, "field name starts with digit",
         "{1st@int,2nd@int}:(10,20)",
         {"1st": 10, "2nd": 20})
+    add(f"{cat}.fieldNameAllDigits",
+        cat, "all-digit field names are bare names",
+        "{65,0,007@int}:(1,2,3)",
+        {"65": 1, "0": 2, "007": 3})
+    add(f"{cat}.fieldNameKeywords",
+        cat, "keyword-like field names are bare names",
+        "{true,false,null,_@int}:(1,2,3,4)",
+        {"true": 1, "false": 2, "null": 3, "_": 4})
+    add(f"{cat}.numberLikePlainStrings",
+        cat, "non-<number> tokens are plain strings",
+        "{a,b,c,d,e,f}:(+1,.5,5.,-,- 5,1e)",
+        {"a": "+1", "b": ".5", "c": "5.", "d": "-", "e": "- 5", "f": "1e"})
+    add(f"{cat}.plainDel",
+        cat, "raw DEL is allowed in a plain string",
+        "{a}:(a\x7fb)",
+        {"a": "a\x7fb"})
     add(f"{cat}.nullWord",
         cat, "null in a slot is a plain string",
         "{a,b}:(null,1)",
@@ -835,6 +851,20 @@ def gen_depth():
         for _ in range(d):
             v = {"a": v}
         add(f"{cat}.d{d}", cat, f"depth={d}", text, v)
+    # Nesting limit (canonical C13 / SPEC 9.1): depth 128 must be accepted.
+    d = 128
+    schema = "{a@" * (d - 1) + "{a@int" + "}" * d
+    data = "(" * d + "1" + ")" * d
+    v = 1
+    for _ in range(d):
+        v = {"a": v}
+    add(f"{cat}.d128", cat, "depth=128 (the nesting limit) is accepted",
+        f"{schema}:{data}", v)
+    arr: Any = []
+    for _ in range(d - 1):
+        arr = [arr]
+    add(f"{cat}.array128", cat, "array depth=128 is accepted",
+        "[" * d + "]" * d, arr)
 
 # ---------------------------------------------------------------------------
 # 18. Quoted vs unquoted equivalence
@@ -860,7 +890,7 @@ def gen_quoted_equiv():
 
 def gen_null_patterns():
     cat = "objects.nullPatterns"
-    for mask in range(0, 32):
+    for mask in range(32):
         bits = [(mask >> i) & 1 for i in range(5)]
         vals = []
         expected = {}
@@ -928,9 +958,18 @@ def gen_maps():
     add(f"{cat}.arrayOfMaps", cat, "array of maps",
         "{m@[[str:int]]}:([[a:1],[b:2,c:3]])",
         {"m": [{"a": 1}, {"b": 2, "c": 3}]})
-    add(f"{cat}.untyped", cat, "@[:] untyped map: keys and values by S2",
-        "{m@[:]}:([a:1,b:x,1:true])",
-        {"m": {"a": 1, "b": "x", "1": True}})
+    add(f"{cat}.untyped", cat, "@[:] untyped map: keys and values by S2; values may mix kinds",
+        "{m@[:]}:([a:1,b:x,c:true])",
+        {"m": {"a": 1, "b": "x", "c": True}})
+    add(f"{cat}.untypedIntKeys", cat, "@[:] with integer keys only",
+        "{m@[:]}:([1:x,-2:y])",
+        {"m": {"1": "x", "-2": "y"}})
+    add(f"{cat}.untypedQuotedNumericKey", cat, "a quoted \"1\" is a string key, like a",
+        '{m@[:]}:([a:1,"1":2])',
+        {"m": {"a": 1, "1": 2}})
+    add(f"{cat}.strKeyTypeNumericLooking", cat, "@[str:] reads 1 as the string key \"1\"",
+        "{m@[str:]}:([a:x,1:y])",
+        {"m": {"a": "x", "1": "y"}})
     add(f"{cat}.valueTypeOnly", cat, "@[:int] untyped key",
         "{m@[:int]}:([a:1])",
         {"m": {"a": 1}})
@@ -955,6 +994,18 @@ def gen_maps():
     err(f"{cat}.floatKeyUntyped", cat, "untyped key 1.5 is a float, not allowed",
         "{m@[:]}:([1.5:1])",
         "semantic.S11.bad_key")
+    err(f"{cat}.mixedIntThenStr", cat, "S11: integer key then string key",
+        '{m@[:]}:([1:x,"1":y])',
+        "semantic.S11.mixed_keys")
+    err(f"{cat}.mixedStrThenInt", cat, "S11: string keys then an integer key",
+        "{m@[:]}:([a:1,b:x,1:true])",
+        "semantic.S11.mixed_keys")
+    err(f"{cat}.mixedIntThenBare", cat, "S11: integer key then plain string key",
+        "{m@[:]}:([1:x,a:y])",
+        "semantic.S11.mixed_keys")
+    err(f"{cat}.mixedValueTypeOnly", cat, "S11: @[:int] keys still must agree",
+        "{m@[:int]}:([a:1,2:3])",
+        "semantic.S11.mixed_keys")
     err(f"{cat}.intKeyNotInt", cat, "@[int:...] rejects a non-integer key",
         "{m@[int:str]}:([a:x])",
         "type.coercion")
@@ -1261,6 +1312,100 @@ def gen_encode_nested_arrays():
     add_enc(f"{cat}.strNested",  cat, "[['a,b'],['c)d']]",      [["a,b"], ["c)d"]])
 
 
+# ---------------------------------------------------------------------------
+# 1.7: column types (S12), schema-less tuples (S13), dynamic int range (S4)
+# ---------------------------------------------------------------------------
+
+def gen_v17():
+    cat = "columns"
+    add(f"{cat}.sameNumber", cat, "S12: a column of numbers",
+        "[{zip}]:(90210),(12345)",
+        [{"zip": 90210}, {"zip": 12345}])
+    add(f"{cat}.sameString", cat, "S12: a quoted and a non-number plain value are both strings",
+        '[{zip}]:("90210"),(007)',
+        [{"zip": "90210"}, {"zip": "007"}])
+    add(f"{cat}.strHint", cat, "S12: @str fixes the kind of every value",
+        "[{zip@str}]:(90210),(007)",
+        [{"zip": "90210"}, {"zip": "007"}])
+    add(f"{cat}.intThenFloat", cat, "S12: integers and floats are both numbers",
+        "[{s}]:(87),(95.5)",
+        [{"s": 87}, {"s": 95.5}])
+    add(f"{cat}.floatThenInt", cat, "S12: floats and integers are both numbers",
+        "[{s}]:(95.5),(87)",
+        [{"s": 95.5}, {"s": 87}])
+    add(f"{cat}.nulls", cat, "S12: _ is allowed in every column",
+        "[{v}]:(_),(x),(_),(y)",
+        [{"v": None}, {"v": "x"}, {"v": None}, {"v": "y"}])
+    add(f"{cat}.allNull", cat, "S12: a column of nulls",
+        "[{v}]:(_),(_)",
+        [{"v": None}, {"v": None}])
+    add(f"{cat}.bools", cat, "S12: a column of booleans",
+        "[{b}]:(true),(false),(_)",
+        [{"b": True}, {"b": False}, {"b": None}])
+    add(f"{cat}.quotedBoolIsString", cat, "S12: \"true\" is a string, like x",
+        '[{b}]:("true"),(x)',
+        [{"b": "true"}, {"b": "x"}])
+    add(f"{cat}.arrayElementsFree", cat, "S12: array elements are not columns",
+        "[{t}]:([1,a]),([b,true])",
+        [{"t": [1, "a"]}, {"t": ["b", True]}])
+    add(f"{cat}.distinctDeclarations", cat, "S12: a.v and b.v are different columns",
+        "{a@{v},b@{v}}:((1),(x))",
+        {"a": {"v": 1}, "b": {"v": "x"}})
+    add(f"{cat}.arrayOfObjects", cat, "S12: one column across array elements",
+        "{a@[{v}]}:([(1),(2.5),(_)])",
+        {"a": [{"v": 1}, {"v": 2.5}, {"v": None}]})
+    add(f"{cat}.mapOfObjects", cat, "S12: one column across map values",
+        "{m@[str:{v}]}:([a:(1),b:(2)])",
+        {"m": {"a": {"v": 1}, "b": {"v": 2}}})
+    add(f"{cat}.nestedInRows", cat, "S12: a nested column across rows",
+        "[{p@{v}}]:((x)),((y))",
+        [{"p": {"v": "x"}}, {"p": {"v": "y"}}])
+    for id_, desc, inp in [
+        ("numThenStr",     "number then string",              "[{zip}]:(90210),(007)"),
+        ("strThenNum",     "string then number",              "[{zip}]:(007),(90210)"),
+        ("numThenQuoted",  "number then quoted string",       '[{zip}]:(90210),("90210")'),
+        ("boolThenNum",    "boolean then number",             "[{v}]:(true),(1)"),
+        ("strThenBool",    "string then boolean",             "[{v}]:(x),(true)"),
+        ("strThenArray",   "string then array",               "[{v}]:(x),([1])"),
+        ("arrayThenNum",   "array then number",               "[{v}]:([1]),(2)"),
+        ("afterNull",      "the first non-null value decides", "[{v}]:(_),(1),(x)"),
+        ("arrayOfObjectsMixed", "one column across array elements", "{a@[{v}]}:([(1),(x)])"),
+        ("mapOfObjectsMixed",   "one column across map values",    "{m@[str:{v}]}:([a:(1),b:(x)])"),
+        ("nestedInRowsMixed",   "a nested column across rows",     "[{p@{v}}]:((1)),((x))"),
+        ("deepInRows",     "a deeper column across rows",     "[{p@{q@{v}}}]:(((1))),(((x)))"),
+        ("arrayInRows",    "array-element objects across rows", "[{a@[{v}]}]:([(1)]),([(x)])"),
+        ("singleObject",   "two elements of one array field", "{id,a@[{v}]}:(1,[(true),(x)])"),
+    ]:
+        err(f"{cat}.{id_}", cat, f"S12: {desc}", inp, "semantic.S12.mixed_column")
+
+    cat = "tuples"
+    add(f"{cat}.bound", cat, "S13: a tuple under @{...}",
+        "{t@{x,y}}:((1,a))",
+        {"t": {"x": 1, "y": "a"}})
+    for id_, desc, inp in [
+        ("topLevelArray", "tuples in a top-level array",        "[(1,a),(2,b)]"),
+        ("fieldNoBinding", "a tuple in a field with no binding", "{t}:((1,a))"),
+        ("arrayNoElementBinding", "a tuple under @[]",           "{t@[]}:([(1)])"),
+        ("mapValueNoSchema", "a tuple as a map value under @[str:]", "{m@[str:]}:([a:(1)])"),
+        ("nestedArray", "a tuple inside nested arrays",          "[[(1)]]"),
+    ]:
+        err(f"{cat}.{id_}", cat, f"S13: {desc}", inp, "semantic.S13.unbound_tuple")
+
+    cat = "intRange"
+    add(f"{cat}.maxU64", cat, "S4: 2^64-1 is in the dynamic range",
+        "[18446744073709551615]", [18446744073709551615])
+    add(f"{cat}.minI64", cat, "S4: -2^63 is in the dynamic range",
+        "[-9223372036854775808]", [-9223372036854775808])
+    add(f"{cat}.floatHintBig", cat, "S4: under @float a big integer literal is a float",
+        "{a@float}:(18446744073709551616)", {"a": 18446744073709551616.0})
+    for id_, desc, inp in [
+        ("aboveU64", "2^64 is outside the dynamic range",      "[18446744073709551616]"),
+        ("belowI64", "-2^63-1 is outside the dynamic range",   "[-9223372036854775809]"),
+        ("huge",     "a 23-digit integer",                     "{a}:(99999999999999999999999)"),
+    ]:
+        err(f"{cat}.{id_}", cat, f"S4: {desc}", inp, "semantic.S4.overflow")
+
+
 def main():
     gen_bare_values()
     gen_escapes()
@@ -1282,6 +1427,7 @@ def main():
     gen_quoted_equiv()
     gen_null_patterns()
     gen_maps()
+    gen_v17()
 
     # Encode (round-trip) cases.
     gen_encode_strings_lookalike()
@@ -1304,7 +1450,7 @@ def main():
 
     out_path = os.path.join(os.path.dirname(__file__), "cases.json")
     manifest = {
-        "version": 3,  # v3: _ null, no blank slots, JSON numbers/escapes, maps
+        "version": 4,  # v4 (1.7): S11 key types, S12 columns, S13 tuples, S4 range
         "spec":    "../docs/SPEC.md",
         "grammar": "GRAMMAR.abnf",
         "count":   len(CASES),

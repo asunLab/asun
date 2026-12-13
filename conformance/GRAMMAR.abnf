@@ -1,5 +1,5 @@
 ; ============================================================================
-; ASUN - Array-Schema Unified Notation - text grammar, version 1.6
+; ASUN - Array-Schema Unified Notation - text grammar, version 1.7
 ;
 ; This file is the SINGLE SOURCE OF TRUTH for the textual ASUN syntax.
 ; Every implementation MUST accept exactly the documents derivable from
@@ -192,7 +192,8 @@ cnoend          = %x00-29 / %x2B-2E / %x30-D7FF / %xE000-10FFFF
 ;     A value that does not satisfy its hint is an error (007 under @int is
 ;     the string "007", so it is an error). A typed decoder MUST also reject
 ;     a hint that is incompatible with the target type (e.g. @str into an
-;     integer field).
+;     integer field). An integer value, hinted @int or unhinted, is
+;     compatible with a float target: {x@int}:(87) into a float field is 87.0.
 ;
 ; S4. Numeric range.
 ;     The grammar does not bound numbers. A decoder MUST report an error when
@@ -201,6 +202,9 @@ cnoend          = %x00-29 / %x2B-2E / %x30-D7FF / %xE000-10FFFF
 ;     magnitude overflows to infinity. Decoders MUST NOT truncate, wrap or
 ;     round to infinity. Non-finite floats (NaN, Infinity) have no textual
 ;     form; encoders MUST reject them.
+;     A decoder without a target type (dynamic decoding) MUST read every
+;     integer in [-2^63, 2^64-1] exactly and MUST reject any integer outside
+;     that range.
 ;
 ; S5. Escapes.
 ;     Escapes exist only inside quoted strings and follow JSON. \uXXXX
@@ -247,7 +251,42 @@ cnoend          = %x00-29 / %x2B-2E / %x30-D7FF / %xE000-10FFFF
 ;       - A plain key never contains ":"; the first ":" after the key
 ;         separates key and value. The value may contain ":" freely:
 ;         [start:12:30] is start -> "12:30".
+;       - All keys of one map MUST resolve to the same type, the type of its
+;         first key. With the key-type omitted, [1:x,"1":y] (integer, then
+;         string) and [a:1,1:2] (string, then integer) are errors.
 ;       - Two entries with the same key (after resolution) are an error.
 ;       - Entry order is preserved by the text; it carries no meaning.
 ;       - Values follow the value binding like any other element; "_" is a
 ;         null value.
+;
+; S12. Column types.
+;     Each field declaration in a schema is a column: in {a@{v},b@{v}} the
+;     columns a.v and b.v are distinct. The non-null values of one column,
+;     across every tuple that uses the declaration (every row, every element
+;     of an @[{...}] array, every value of an @[K:{...}] map), MUST all have
+;     the kind of the column's first non-null value. The kinds are:
+;       number   integer or float (the two mix; each value keeps its S2 type)
+;       string   boolean   tuple   array   map
+;     Unhinted scalars take their kind from S2: in [{zip}]:(90210),(007) the
+;     first value is a number and the second a string, which is an error.
+;     A scalar hint fixes the kind of every value (S3), so [{zip@str}]:
+;     (90210),(007) is valid. "_" (null) is allowed in every column.
+;     Array elements and map values are not columns and may mix kinds:
+;     [{t}]:([1,a]),([b]) is valid. Every decoder, typed or not, MUST report
+;     an error for a column that changes kind among the values it decodes; a
+;     typed decoder MAY skip the check for source fields its target lacks.
+;
+; S13. Tuples need a schema.
+;     A tuple is a value only where a schema gives it fields: the data of
+;     {schema}:, a row of [{schema}]:, a value under an @{...} or @[{...}]
+;     binding, or a typed decoder's struct target (S8). An untyped decoder
+;     MUST report an error for any other tuple: [(1,a)] and {t}:((1,a)) are
+;     errors; {t@{x,y}}:((1,a)) is valid.
+;
+; S14. Nesting depth.
+;     The depth of a position is the number of "(", "[" and "{" open there
+;     (brackets inside quoted strings and comments do not count); the depth
+;     of a document is its greatest depth. The limit is 128, schema and data
+;     counted alike. A decoder MUST accept every document of depth <= 128
+;     and MUST reject depth > 128 for every target type, including inside
+;     skipped values. An encoder MUST NOT emit a document deeper than 128.

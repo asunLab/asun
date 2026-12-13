@@ -3,7 +3,7 @@
 
 Every `kind: ok` case must be derivable from <asun-document>. A `kind: error`
 case must either be rejected by the grammar or carry an `errorHint` naming a
-semantic rule (S1-S11), since those errors are outside what ABNF can express.
+semantic rule (S1-S14), since those errors are outside what ABNF can express.
 
     pip install abnf
     python3 conformance/runners/abnf/check.py            # check cases.json
@@ -57,4 +57,14 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # The abnf parser recurses once per nesting level; the depth-128 vectors
+    # (SPEC 9.1) need more than Python's default stack and recursion limit.
+    import threading
+
+    sys.setrecursionlimit(1_000_000)
+    threading.stack_size(512 * 1024 * 1024)
+    result = []
+    worker = threading.Thread(target=lambda: result.append(main()))
+    worker.start()
+    worker.join()
+    sys.exit(result[0] if result else 1)

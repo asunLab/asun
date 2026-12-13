@@ -1,7 +1,9 @@
 // Conformance runner for asun-go.
 //
-// Loads ../../cases.json and decodes each non-schema-driven case into
-// a generic interface{}. Reports pass/fail counts.
+// Loads ../../cases.json and decodes every case, schema-driven or not, into
+// a generic interface{} (asun-go's dynamic decoder handles `{...}:` and
+// `[{...}]:` documents). Then round-trips ../../encode-cases.json through
+// asun.Encode. Reports pass/fail counts.
 package main
 
 import (
@@ -10,19 +12,20 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	asun "github.com/asunLab/asun-go"
 )
 
 type Case struct {
-	ID            string      `json:"id"`
-	Category      string      `json:"category"`
-	Desc          string      `json:"desc"`
-	Input         string      `json:"input"`
-	Kind          string      `json:"kind"`
-	SchemaDriven  bool        `json:"schemaDriven"`
-	Expected      interface{} `json:"expected"`
-	ErrorHint     string      `json:"errorHint"`
+	ID           string      `json:"id"`
+	Category     string      `json:"category"`
+	Desc         string      `json:"desc"`
+	Input        string      `json:"input"`
+	Kind         string      `json:"kind"`
+	SchemaDriven bool        `json:"schemaDriven"`
+	Expected     interface{} `json:"expected"`
+	ErrorHint    string      `json:"errorHint"`
 }
 
 type Manifest struct {
@@ -63,6 +66,10 @@ func deepEqual(a, b interface{}) bool {
 			return float64(av) == bv
 		}
 		return false
+	case uint64:
+		// Integers above math.MaxInt64 (S4: dynamic range up to 2^64-1).
+		bv, ok := b.(uint64)
+		return ok && av == bv
 	case []interface{}:
 		bv, ok := b.([]interface{})
 		if !ok || len(av) != len(bv) {
@@ -112,7 +119,7 @@ func main() {
 	fmt.Printf("loaded %d cases from %s\n", m.Count, path)
 
 	var (
-		total, passed, failed, errPassed, errFailed, skipped int
+		total, passed, failed, errPassed, errFailed int
 	)
 	type Failure struct {
 		ID, Msg string
@@ -121,10 +128,6 @@ func main() {
 
 	for _, c := range m.Cases {
 		total++
-		if c.SchemaDriven {
-			skipped++
-			continue
-		}
 		var got interface{}
 		err := asun.Decode([]byte(c.Input), &got)
 		if c.Kind == "ok" {
@@ -162,17 +165,15 @@ func main() {
 	fmt.Println()
 	fmt.Println("================ ASUN-GO conformance ================")
 	fmt.Printf("total                : %d\n", total)
-	fmt.Printf("untyped ok-cases pass: %d\n", passed)
-	fmt.Printf("untyped ok-cases fail: %d\n", failed)
-	fmt.Printf("untyped err-cases pass: %d\n", errPassed)
-	fmt.Printf("untyped err-cases fail: %d\n", errFailed)
-	fmt.Printf("skipped (needs typed): %d\n", skipped)
-	executed := total - skipped
+	fmt.Printf("ok-cases pass        : %d\n", passed)
+	fmt.Printf("ok-cases fail        : %d\n", failed)
+	fmt.Printf("err-cases pass       : %d\n", errPassed)
+	fmt.Printf("err-cases fail       : %d\n", errFailed)
 	pct := 0.0
-	if executed > 0 {
-		pct = float64(passed+errPassed) / float64(executed) * 100.0
+	if total > 0 {
+		pct = float64(passed+errPassed) / float64(total) * 100.0
 	}
-	fmt.Printf("untyped pass rate    : %d/%d (%.1f%%)\n", passed+errPassed, executed, pct)
+	fmt.Printf("pass rate            : %d/%d (%.1f%%)\n", passed+errPassed, total, pct)
 	fmt.Println("=====================================================")
 
 	for _, f := range failures {
@@ -261,6 +262,9 @@ func normaliseJSON(v interface{}) interface{} {
 		if i, err := t.Int64(); err == nil {
 			return i
 		}
+		if u, err := strconv.ParseUint(t.String(), 10, 64); err == nil {
+			return u
+		}
 		f, _ := t.Float64()
 		return f
 	case map[string]interface{}:
@@ -282,7 +286,10 @@ func normaliseJSON(v interface{}) interface{} {
 }
 
 // jsonReader wraps []byte as io.Reader without extra deps
-type byteReader struct{ b []byte; i int }
+type byteReader struct {
+	b []byte
+	i int
+}
 
 func (r *byteReader) Read(p []byte) (int, error) {
 	if r.i >= len(r.b) {

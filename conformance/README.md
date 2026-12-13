@@ -9,9 +9,10 @@ all language implementations (`asun-rs`, `asun-c`, `asun-cpp`, `asun-go`,
 
 | Path                  | Purpose                                                          |
 | --------------------- | ---------------------------------------------------------------- |
-| `GRAMMAR.abnf`        | Formal grammar (RFC 5234 + RFC 7405 ABNF, v1.6). Authoritative.  |
-| `cases.json`          | Generated input/output test vectors (415 cases, version 3).      |
-| `encode-cases.json`   | Encode round-trip vectors: `decode(encode(value)) == value`.      |
+| `GRAMMAR.abnf`        | Formal grammar (RFC 5234 + RFC 7405 ABNF, v1.7) and semantic rules S1–S14. Authoritative. |
+| `canonical/`          | `CANONICAL.md`: canonical encoder output (C1–C13), authoritative; `run.py` checks encoders byte for byte. |
+| `cases.json`          | Generated input/output test vectors (468 cases, version 4).      |
+| `encode-cases.json`   | Encode round-trip vectors (162 cases): `decode(encode(value)) == value`. |
 | `generate.py`         | Generator for `cases.json`. Re-run after editing.                |
 | `runners/abnf/`       | Checks every case in `cases.json` against `GRAMMAR.abnf`.        |
 | `runners/rust/`       | Reference runner against `asun-rs` (see status below).           |
@@ -48,7 +49,8 @@ A conforming runner MUST:
    - `parse.*` other than `parse.field_count` — the input is not derivable
      from `GRAMMAR.abnf`;
    - `parse.field_count`, `semantic.S<n>.*`, `type.*` — the input parses but
-     violates a semantic rule (S1–S11 at the end of `GRAMMAR.abnf`) or the
+     violates a semantic rule (S1–S14 at the end of `GRAMMAR.abnf`, e.g.
+     `semantic.S12.mixed_column`, `semantic.S13.unbound_tuple`) or the
      target type.
 5. Exit non-zero when any case is mishandled.
 
@@ -101,7 +103,7 @@ python3 conformance/runners/abnf/check.py            # all of cases.json
 python3 conformance/runners/abnf/check.py '{a}:(x)'   # classify ad-hoc inputs
 ```
 
-Current result: 415/415 cases consistent with the grammar.
+Current result: 468/468 cases consistent with the grammar.
 
 ## Reference runner: asun-rs
 

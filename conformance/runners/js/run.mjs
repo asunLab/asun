@@ -1,5 +1,10 @@
 // Conformance runner for asun-js.
-// Loads ../../cases.json and decodes each case via decode().
+// Loads ../../cases.json and decodes every case (including schema-driven
+// ones) via decode(): asun-js decodes untyped, using the schema in the text.
+//
+// Value mapping: integers outside the safe range decode as BigInt and maps
+// (`@[K:V]`) decode as Map; both are compared against the JSON `expected`
+// values (BigInt as Number, Map keys as their decimal/string text).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,7 +19,36 @@ const casesPath = path.resolve(__dirname, '..', '..', 'cases.json');
 const manifest = JSON.parse(fs.readFileSync(casesPath, 'utf-8'));
 console.log(`loaded ${manifest.cases.length} cases from ${casesPath}`);
 
+// JSON.stringify that can print BigInt (as 123n) and Map (as an object).
+function show(v) {
+  return JSON.stringify(v, (_k, x) => {
+    if (typeof x === 'bigint') return `${x}n`;
+    if (x instanceof Map) return Object.fromEntries([...x].map(([k, y]) => [String(k), y]));
+    return x;
+  });
+}
+
+function mapEqual(m, o) {
+  if (o === null || typeof o !== 'object' || Array.isArray(o) || o instanceof Map) return false;
+  const ok = Object.keys(o);
+  if (ok.length !== m.size) return false;
+  for (const [k, v] of m) {
+    const sk = String(k);
+    if (!Object.prototype.hasOwnProperty.call(o, sk) || !deepEqual(v, o[sk])) return false;
+  }
+  return true;
+}
+
 function deepEqual(a, b) {
+  if (typeof a === 'bigint') a = Number(a);
+  if (typeof b === 'bigint') b = Number(b);
+  if (a instanceof Map && b instanceof Map) {
+    if (a.size !== b.size) return false;
+    for (const [k, v] of a) if (!b.has(k) || !deepEqual(v, b.get(k))) return false;
+    return true;
+  }
+  if (a instanceof Map) return mapEqual(a, b);
+  if (b instanceof Map) return mapEqual(b, a);
   if (a === b) return true;
   if (a === null || b === null) return a === b;
   if (typeof a === 'number' && typeof b === 'number') {
@@ -40,7 +74,6 @@ const failures = [];
 
 for (const c of manifest.cases) {
   total++;
-  if (c.schemaDriven) { skipped++; continue; }
   let got, threw = false, errMsg = '';
   try {
     got = decode(c.input);
@@ -56,7 +89,7 @@ for (const c of manifest.cases) {
     }
     if (!deepEqual(got, c.expected)) {
       failed++;
-      if (failures.length < 25) failures.push([c.id, `value mismatch\n    input:    ${JSON.stringify(c.input)}\n    expected: ${JSON.stringify(c.expected)}\n    actual:   ${JSON.stringify(got)}`]);
+      if (failures.length < 25) failures.push([c.id, `value mismatch\n    input:    ${JSON.stringify(c.input)}\n    expected: ${show(c.expected)}\n    actual:   ${show(got)}`]);
       continue;
     }
     passed++;
@@ -64,7 +97,7 @@ for (const c of manifest.cases) {
     if (threw) errPassed++;
     else {
       errFailed++;
-      if (failures.length < 25) failures.push([c.id, `expected error, got ok: ${JSON.stringify(got)}\n    input: ${JSON.stringify(c.input)}`]);
+      if (failures.length < 25) failures.push([c.id, `expected error, got ok: ${show(got)}\n    input: ${JSON.stringify(c.input)}`]);
     }
   }
 }
@@ -72,14 +105,14 @@ for (const c of manifest.cases) {
 console.log();
 console.log('================ ASUN-JS conformance ================');
 console.log(`total                : ${total}`);
-console.log(`untyped ok-cases pass: ${passed}`);
-console.log(`untyped ok-cases fail: ${failed}`);
-console.log(`untyped err-cases pass: ${errPassed}`);
-console.log(`untyped err-cases fail: ${errFailed}`);
-console.log(`skipped (needs typed): ${skipped}`);
+console.log(`ok-cases pass        : ${passed}`);
+console.log(`ok-cases fail        : ${failed}`);
+console.log(`err-cases pass       : ${errPassed}`);
+console.log(`err-cases fail       : ${errFailed}`);
+console.log(`skipped              : ${skipped}`);
 const exec = total - skipped;
 const pct = exec > 0 ? ((passed + errPassed) / exec * 100).toFixed(1) : '0.0';
-console.log(`untyped pass rate    : ${passed + errPassed}/${exec} (${pct}%)`);
+console.log(`pass rate            : ${passed + errPassed}/${exec} (${pct}%)`);
 console.log('=====================================================');
 
 for (const [id, msg] of failures) console.log(`\n[${id}]\n    ${msg}`);
@@ -99,7 +132,7 @@ if (fs.existsSync(encPath)) {
       text = encode(val);
     } catch (e) {
       encFailed++;
-      if (encFailures.length < 25) encFailures.push([c.id, `encode failed: ${e.name}: ${e.message}\n    value: ${JSON.stringify(val)}`]);
+      if (encFailures.length < 25) encFailures.push([c.id, `encode failed: ${e.name}: ${e.message}\n    value: ${show(val)}`]);
       continue;
     }
     let got;
@@ -107,12 +140,12 @@ if (fs.existsSync(encPath)) {
       got = decode(text);
     } catch (e) {
       encFailed++;
-      if (encFailures.length < 25) encFailures.push([c.id, `decode-after-encode failed: ${e.name}: ${e.message}\n    value:   ${JSON.stringify(val)}\n    encoded: ${JSON.stringify(text)}`]);
+      if (encFailures.length < 25) encFailures.push([c.id, `decode-after-encode failed: ${e.name}: ${e.message}\n    value:   ${show(val)}\n    encoded: ${JSON.stringify(text)}`]);
       continue;
     }
     if (!deepEqual(val, got)) {
       encFailed++;
-      if (encFailures.length < 25) encFailures.push([c.id, `round-trip mismatch\n    value:   ${JSON.stringify(val)}\n    encoded: ${JSON.stringify(text)}\n    decoded: ${JSON.stringify(got)}`]);
+      if (encFailures.length < 25) encFailures.push([c.id, `round-trip mismatch\n    value:   ${show(val)}\n    encoded: ${JSON.stringify(text)}\n    decoded: ${show(got)}`]);
       continue;
     }
     encPassed++;

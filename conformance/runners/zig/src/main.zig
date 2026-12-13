@@ -35,19 +35,15 @@ pub fn main() !void {
     var d_ok_fail: usize = 0;
     var d_err_pass: usize = 0;
     var d_err_fail: usize = 0;
-    var d_skipped: usize = 0;
     var d_failures = std.array_list.Managed(Failure).init(arena);
 
     for (decode_cases) |case| {
         d_total += 1;
         const obj = case.object;
         const id = obj.get("id").?.string;
-        if (obj.get("schemaDriven")) |sd| {
-            if (sd == .bool and sd.bool) {
-                d_skipped += 1;
-                continue;
-            }
-        }
+        // Every case, schema-driven or not, decodes dynamically: asun-zig's
+        // std.json.Value decoder reads `{...}:` / `[{...}]:` schemas from the
+        // text (maps `@[K:V]` become objects with string keys).
         const input = obj.get("input").?.string;
         const kind = obj.get("kind").?.string;
 
@@ -97,14 +93,12 @@ pub fn main() !void {
 
     std.debug.print("\n================ ASUN-ZIG conformance ================\n", .{});
     std.debug.print("total                : {d}\n", .{d_total});
-    std.debug.print("untyped ok-cases pass: {d}\n", .{d_ok_pass});
-    std.debug.print("untyped ok-cases fail: {d}\n", .{d_ok_fail});
-    std.debug.print("untyped err-cases pass: {d}\n", .{d_err_pass});
-    std.debug.print("untyped err-cases fail: {d}\n", .{d_err_fail});
-    std.debug.print("skipped (needs typed): {d}\n", .{d_skipped});
-    const executed = d_total - d_skipped;
-    const dpct = if (executed > 0) @as(f64, @floatFromInt(d_ok_pass + d_err_pass)) / @as(f64, @floatFromInt(executed)) * 100.0 else 0.0;
-    std.debug.print("untyped pass rate    : {d}/{d} ({d:.1}%)\n", .{ d_ok_pass + d_err_pass, executed, dpct });
+    std.debug.print("ok-cases pass        : {d}\n", .{d_ok_pass});
+    std.debug.print("ok-cases fail        : {d}\n", .{d_ok_fail});
+    std.debug.print("err-cases pass       : {d}\n", .{d_err_pass});
+    std.debug.print("err-cases fail       : {d}\n", .{d_err_fail});
+    const dpct = if (d_total > 0) @as(f64, @floatFromInt(d_ok_pass + d_err_pass)) / @as(f64, @floatFromInt(d_total)) * 100.0 else 0.0;
+    std.debug.print("pass rate            : {d}/{d} ({d:.1}%)\n", .{ d_ok_pass + d_err_pass, d_total, dpct });
     std.debug.print("=======================================================\n", .{});
     for (d_failures.items) |failure| {
         std.debug.print("\n[{s}]\n    {s}\n", .{ failure.id, failure.msg });

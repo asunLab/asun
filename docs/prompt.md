@@ -36,15 +36,18 @@ For scalar types (int, str, bool), the `@type` portion is an optional hint (`nam
 - **Map/Dict Field**: `attrs@[str:int]` with value `[age:30, score:95]`. Quote a key that contains `:`.
 
 ✅ **Correct Nested**: `{user, metadata@{created_at}} : (Alice, (2024))`
-❌ **Fatal Error**: `{user, metadata} : (Alice, (2024))` (Parser will fail because it wasn't told `metadata` expects a nested tuple).
+❌ **Incorrect**: `{user, metadata} : (Alice, (2024))` (without `@{created_at}`, a decoder that has no target type cannot tell that `(2024)` is an object with a `created_at` field, so it rejects the tuple; writers always emit the binding).
+❌ **Incorrect**: `[(1, Alice), (2, Bob)]` (a tuple always needs a schema that names its fields; write `[{id, name}] : (1, Alice), (2, Bob)`).
 
 ## 5. Value and Edge Case Rules
 
-- Strings do not need quotes unless they need to preserve leading/trailing spaces, or contain structural characters like `, ( ) [ ] { } " \` (there are no backslash escapes outside quotes). `@` and `:` are fine unquoted (`alice@example.com`, `12:30`).
-- Keywords are lowercase and case-sensitive (`true`, `false`, `_`). Quote strings that look like keywords or numbers: `"true"`, `"_"`, `"42"`.
+- Strings do not need quotes unless they are empty (`""`), need to preserve leading/trailing spaces, or contain `, ( ) [ ] { } " \`, `/*`, a tab or a line break (there are no backslash escapes outside quotes; inside quotes use JSON escapes such as `\"`, `\\`, `\n`). `@` and `:` are fine unquoted (`alice@example.com`, `12:30`).
+- Keywords are lowercase and case-sensitive (`true`, `false`, `_`). Quote a string that is exactly `_`, `true` or `false`, or a number: `"_"`, `"true"`, `"42"`, `"-1.5"`. `007`, `null` and `TRUE` are not keywords or numbers and need no quotes.
 - Null is written `_`: `(Alice, _, 30)` means the middle field is null. Never leave a position blank, and never write `null`: it is read as the string "null".
+- One kind per column: like a CSV column, a field holds the same kind of value in every row (all numbers, all strings, all booleans, ...; integers and floats may mix, `_` is always allowed). `[{zip}] : (90210), (007)` is an error, because `90210` is a number and `007` a string; write `zip@str` or quote every value (`("90210"), ("007")`). Array elements may mix: `[1, a, true]`.
+- All keys of one map have one type: `[1:x, 2:y]` or `[a:x, b:y]`, never `[1:x, a:y]`.
 - Commas only separate values: no leading, trailing or doubled commas. `(1, 2,)` and `(1,,3)` are errors.
-- Comments `/* ... */` may appear between values; `//` comments are not supported.
+- Comments: `/* ... */` is the only comment form; it may appear between any two tokens and does not nest. `//` is not a comment but ordinary text (`https://a.com` is a plain string).
 
 ## Summary Examples for AI Generation
 

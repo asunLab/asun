@@ -47,3 +47,9 @@ target/
 # Zig runners
 .zig-cache/
 zig-out/
+
+# Canonical-encoding harness (canonical/): built programs and run output.
+# target/, zig-out/, .zig-cache/ and __pycache__/ are covered above.
+canonical/gen/go/asun-canonical-go
+canonical/gen/rust/Cargo.lock
+canonical/out/

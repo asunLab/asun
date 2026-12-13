@@ -127,7 +127,7 @@ users[2]{id,name,active}:
 
 ### Array of Objects (Schema-Driven)
 
-Schema declared once, each row is a tuple:
+Schema declared once, each row is a tuple. Like a CSV column, a field holds one kind of value in every row (all numbers, all strings, ...; see [SPEC §3.4](docs/SPEC.md)):
 
 ```
 [{id@int, name@str, active@bool}]:(1,Alice,true),(2,Bob,false),(3,Carol,true)
